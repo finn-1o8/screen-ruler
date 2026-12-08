@@ -20,7 +20,7 @@ foreach ($l in $links) {
 }
 New-Item $key -Force | Out-Null
 $ps = "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Uninstall"
-@{ DisplayName = 'Screen Ruler'; DisplayVersion = '1.0.0'; Publisher = 'finn-1o8'; DisplayIcon = $exe; InstallLocation = $dir; UninstallString = $ps }.GetEnumerator() |
+@{ DisplayName = 'Screen Ruler'; DisplayVersion = '1.1.0'; Publisher = 'finn-1o8'; DisplayIcon = $exe; InstallLocation = $dir; UninstallString = $ps }.GetEnumerator() |
     ForEach-Object { Set-ItemProperty $key $_.Key $_.Value }
 Set-ItemProperty $key NoModify 1 -Type DWord; Set-ItemProperty $key NoRepair 1 -Type DWord
 Set-ItemProperty $key EstimatedSize ([int]((Get-Item $exe).Length / 1KB)) -Type DWord

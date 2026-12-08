@@ -12,10 +12,10 @@ using Microsoft.Win32;
 [assembly: System.Reflection.AssemblyTitle("Screen Ruler")]
 [assembly: System.Reflection.AssemblyProduct("Screen Ruler")]
 [assembly: System.Reflection.AssemblyDescription("True-size on-screen ruler")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
 
-class Btn { public Rectangle R; public string Text; public Action Do; public bool On; }
+class Btn { public Rectangle R; public string Tip; public Action Do; }
 
 class Ruler : Form
 {
@@ -56,7 +56,12 @@ class Ruler : Form
     Drag drag; Point grab, grabLoc; double grabVal;
     Point lastCur;
 
-    Font fNum, fBig, fMid;
+    Font fNum, fBig, fMid, fIcon;
+    // Segoe MDL2 Assets glyphs
+    const string IcClose = "\uE8BB", IcMin = "\uE921", IcMenu = "\uE700", IcRotate = "\uE7AD", IcCard = "\uE8C7";
+    ToolTip tip = new ToolTip();
+    string tipText = "";
+    Rectangle hover, pressed;     // button under the mouse, and the one being clicked
     Color paper = Color.FromArgb(255, 222, 102), ink = Color.FromArgb(28, 26, 20), red = Color.FromArgb(205, 30, 30);
 
     Ruler()
@@ -77,6 +82,11 @@ class Ruler : Form
         Timer t = new Timer(); t.Interval = 25;
         t.Tick += delegate { if (Cursor.Position != lastCur) { lastCur = Cursor.Position; if (!cal) Invalidate(); } };
         t.Start();
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get { CreateParams c = base.CreateParams; c.Style |= 0x20000 | 0x80000; return c; }   // minimise and close from the taskbar
     }
 
     // ---------- settings ----------
@@ -135,6 +145,7 @@ class Ruler : Form
             fNum = new Font("Segoe UI", 19 * ui, GraphicsUnit.Pixel);
             fBig = new Font("Segoe UI Semibold", 27 * ui, GraphicsUnit.Pixel);
             fMid = new Font("Segoe UI", 21 * ui, GraphicsUnit.Pixel);
+            fIcon = new Font("Segoe MDL2 Assets", 17 * ui, GraphicsUnit.Pixel);
         }
         string c = "cal:" + monKey;
         if (cfg.ContainsKey(c) && double.TryParse(cfg[c], NumberStyles.Float, Inv, out v) && v > 50) { ppm = longPx / v; source = "calibrated"; }
@@ -166,10 +177,13 @@ class Ruler : Form
         ToolStripMenuItem o = new ToolStripMenuItem("See-through");
         foreach (int pc in new int[] { 100, 85, 70, 50 }) { double v = pc / 100.0; o.DropDownItems.Add(pc + "% solid", null, delegate { Opacity = v; }); }
         m.Items.Add(o);
+        m.Items.Add(new ToolStripSeparator());
+        m.Items.Add("Minimise  (M)", null, delegate { Minimise(); });
         m.Items.Add("Close  (Esc)", null, delegate { Close(); });
         m.Opening += delegate(object s, System.ComponentModel.CancelEventArgs e) { e.Cancel = cal; };
         return m;
     }
+    void Minimise() { WindowState = FormWindowState.Minimized; }
     void Rotate() { vertical = !vertical; Fit(); KeepOnScreen(); }
     void Full() { lenMm = lenMm > 9999 ? DefaultMm : 9999.5; Fit(); KeepOnScreen(); }
     void StartCal()
@@ -194,6 +208,8 @@ class Ruler : Form
     {
         int n = (k & Keys.Shift) != 0 ? 10 : 1;
         Keys c = k & Keys.KeyCode;
+        if ((k & (Keys.Alt | Keys.Control)) != 0) return base.ProcessCmdKey(ref msg, k);
+        if (c == Keys.M) { Minimise(); return true; }
         if (cal)
         {
             if (c == Keys.Left) NudgeCal(-n); else if (c == Keys.Right) NudgeCal(n);
@@ -216,7 +232,7 @@ class Ruler : Form
     {
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left) return;
-        foreach (Btn b in btns) if (b.R.Contains(e.Location)) { b.Do(); return; }
+        foreach (Btn b in btns) if (b.R.Contains(e.Location)) { pressed = b.R; return; }
         grab = Cursor.Position; grabLoc = Location;
         if (cal) { drag = AtCalLine(e.Location) ? Drag.Cal : Drag.Move; grabVal = calPx; }
         else { drag = AtEnd(e.Location) ? Drag.Size : Drag.Move; grabVal = (vertical ? Height : Width) / ppm; }
@@ -230,8 +246,11 @@ class Ruler : Form
         else if (drag == Drag.Cal) { calPx = grabVal; NudgeCal(dx); }
         else
         {
-            bool over = false;
-            foreach (Btn b in btns) if (b.R.Contains(e.Location)) over = true;
+            bool over = false; Rectangle hr = Rectangle.Empty;
+            string t = !cal && AtEnd(e.Location) ? "Drag to change the length" : "";
+            foreach (Btn b in btns) if (b.R.Contains(e.Location)) { over = true; hr = b.R; t = b.Tip; }
+            if (hr != hover) { hover = hr; Invalidate(); }
+            if (t != tipText) { tipText = t; tip.SetToolTip(this, t); }
             Cursor = over ? Cursors.Hand : cal ? (AtCalLine(e.Location) ? Cursors.SizeWE : Cursors.Default)
                    : AtEnd(e.Location) ? (vertical ? Cursors.SizeNS : Cursors.SizeWE) : Cursors.SizeAll;
         }
@@ -239,14 +258,39 @@ class Ruler : Form
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (e.Button != MouseButtons.Left) return;
+        if (!pressed.IsEmpty)
+        {
+            Rectangle was = pressed; pressed = Rectangle.Empty;
+            foreach (Btn b in btns)
+                if (b.R == was && was.Contains(e.Location)) { hover = Rectangle.Empty; b.Do(); return; }
+            return;
+        }
         if (drag == Drag.Move && !cal) { UpdateScale(); Fit(); }   // may be on another monitor now
         drag = Drag.None;
+    }
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        hover = Rectangle.Empty; Invalidate();
+    }
+    bool stale;                   // the display changed while minimised
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        if (stale && WindowState == FormWindowState.Normal) { stale = false; BeginInvoke((Action)DisplayChanged); }
+    }
+    void DisplayChanged()
+    {
+        if (WindowState == FormWindowState.Minimized) stale = true;
+        else if (cal) EndCal(0);
+        else { UpdateScale(); Fit(); KeepOnScreen(); }
     }
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x02E0) return;                               // WM_DPICHANGED: size is set in mm, not by Windows scaling
         base.WndProc(ref m);
-        if (m.Msg == 0x007E) { if (cal) EndCal(0); else { UpdateScale(); Fit(); KeepOnScreen(); } }   // WM_DISPLAYCHANGE
+        if (m.Msg == 0x007E) DisplayChanged();   // WM_DISPLAYCHANGE
     }
 
     // ---------- drawing ----------
@@ -263,11 +307,20 @@ class Ruler : Form
         else { x = at - z.Width / 2; y = far ? Height - len - 1 - z.Height : len; if (x + z.Width > Width) return; }
         g.DrawString(s, fNum, b, x, y, StringFormat.GenericTypographic);
     }
-    void Button_(Graphics g, Rectangle r, string s, bool on, Action a)
+    void Button_(Graphics g, Rectangle r, string s, bool on, string tipS, Action a)
     {
-        Btn b = new Btn(); b.R = r; b.Text = s; b.On = on; b.Do = a; btns.Add(b);
-        using (SolidBrush f = new SolidBrush(on ? ink : Color.FromArgb(40, ink))) g.FillRectangle(f, r);
-        TextRenderer.DrawText(g, s, fMid, r, on ? paper : ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        Btn b = new Btn(); b.R = r; b.Tip = tipS; b.Do = a; btns.Add(b);
+        bool hot = r == hover, quit = s == IcClose;
+        Color back = on ? ink : hot ? (quit ? Color.FromArgb(232, 17, 35) : Color.FromArgb(95, ink)) : Color.FromArgb(40, ink);
+        using (SolidBrush f = new SolidBrush(back)) g.FillRectangle(f, r);
+        TextRenderer.DrawText(g, s, s[0] >= '\uE000' ? fIcon : fMid, r, on ? paper : hot && quit ? Color.White : ink,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+    }
+    void WindowButtons(Graphics g, int right, int y, string closeTip, Action close)
+    {
+        int s = U(34);
+        Button_(g, new Rectangle(right - s, y, s, s), IcClose, false, closeTip, close);
+        Button_(g, new Rectangle(right - 2 * s - U(6), y, s, s), IcMin, false, "Minimise (M)", Minimise);
     }
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -298,42 +351,48 @@ class Ruler : Form
         double val = live ? pos / ppm : L / ppm;
         string mmS = val.ToString("0.0", Inv), inS = (val / 25.4).ToString("0.00", Inv);
         Brush vb = live ? rb : b;
-        int s = U(34), gap = U(6);
+        int s = U(34), gap = U(6), step = s + gap;
+        using (SolidBrush grip = new SolidBrush(Color.FromArgb(110, ink)))       // drag handle at the far end
+            for (int i = 0; i < 3; i++)
+                if (vertical) g.FillRectangle(grip, Width / 2 - U(14), L - U(8) - i * U(5), U(28), U(2));
+                else g.FillRectangle(grip, L - U(8) - i * U(5), Height / 2 - U(14), U(2), U(28));
         if (vertical)
         {
             StringFormat f = new StringFormat(); f.Alignment = StringAlignment.Center;
-            g.DrawString(mmS, fBig, vb, Width / 2f, U(40), f); g.DrawString("mm", fMid, vb, Width / 2f, U(70), f);
-            g.DrawString(inS, fMid, vb, Width / 2f, U(104), f); g.DrawString("in", fMid, vb, Width / 2f, U(128), f);
-            int x = (Width - s) / 2, y = L - U(30) - 3 * (s + gap);
-            Button_(g, new Rectangle(x, y, s, s), "R", false, Rotate);
-            Button_(g, new Rectangle(x, y + s + gap, s, s), "C", false, StartCal);
-            Button_(g, new Rectangle(x, y + 2 * (s + gap), s, s), "X", false, Close);
+            WindowButtons(g, (Width + s + step) / 2, U(14), "Close (Esc)", Close);
+            g.DrawString(mmS, fBig, vb, Width / 2f, U(64), f); g.DrawString("mm", fMid, vb, Width / 2f, U(94), f);
+            g.DrawString(inS, fMid, vb, Width / 2f, U(128), f); g.DrawString("in", fMid, vb, Width / 2f, U(152), f);
+            int x = (Width - s) / 2, y = L - U(30) - 3 * step;
+            Button_(g, new Rectangle(x, y, s, s), IcRotate, false, "Rotate (R)", Rotate);
+            Button_(g, new Rectangle(x, y + step, s, s), IcCard, false, "Calibrate with a bank card (C)", StartCal);
+            Button_(g, new Rectangle(x, y + 2 * step, s, s), IcMenu, false, "More options", delegate { ContextMenuStrip.Show(this, x + s, y + 2 * step); });
         }
         else
         {
             g.DrawString(mmS + " mm", fBig, vb, U(24), Height / 2f - U(19));
             g.DrawString(inS + " in", fMid, vb, U(180), Height / 2f - U(14));
-            int y = (Height - s) / 2, x = L - U(30) - s;
-            Button_(g, new Rectangle(x, y, s, s), "X", false, Close);
-            if (L > U(640))
+            int y = (Height - s) / 2, right = L - U(30), x = right - 2 * step - s - gap;
+            WindowButtons(g, right, y, "Close (Esc)", Close);
+            Button_(g, new Rectangle(x, y, s, s), IcMenu, false, "More options", delegate { ContextMenuStrip.Show(this, x, y + s); });
+            if (L > U(660))
             {
-                Button_(g, new Rectangle(x - U(116), y, U(110), s), "Calibrate", false, StartCal);
-                Button_(g, new Rectangle(x - U(202), y, U(80), s), "Rotate", false, Rotate);
-                if (L > U(900)) g.DrawString("Scale: " + source, fMid, source == "NOT CALIBRATED" ? rb : b, U(300), Height / 2f - U(14));
+                Button_(g, new Rectangle(x - U(116), y, U(110), s), "Calibrate", false, "Check the scale with a bank card (C)", StartCal);
+                Button_(g, new Rectangle(x - U(202), y, U(80), s), "Rotate", false, "Turn the ruler (R)", Rotate);
+                if (L > U(940)) g.DrawString("Scale: " + source, fMid, source == "NOT CALIBRATED" ? rb : b, U(300), Height / 2f - U(14));
             }
-            else { Button_(g, new Rectangle(x - s - gap, y, s, s), "C", false, StartCal); Button_(g, new Rectangle(x - 2 * (s + gap), y, s, s), "R", false, Rotate); }
         }
     }
     void PaintCal(Graphics g, Brush b, Brush rb)
     {
         g.DrawString("Hold " + (calRef == 0 ? "a bank card" : calRef == 1 ? "an A4 sheet's short edge" : "a real ruler (0 on the left line)")
             + (calRef == 2 ? " on the screen. If 20 cm" : " flat on the screen against the left line. If the right edge") + " is not on the red line, move the line.", fMid, b, CalX - U(4), U(14));
+        WindowButtons(g, Width - U(14), U(14), "Back to the ruler (Esc)", delegate { EndCal(0); });
         int x = CalX;
         for (int i = 0; i < 3; i++)
         {
             if (i > 0 && RefMm[i] * calPx / RefMm[calRef] > Width - 2 * CalX) continue;    // would not fit on this screen
             int n = i;
-            Button_(g, new Rectangle(x, U(54), U(270), U(40)), RefName[i], calRef == i, delegate { PickRef(n); }); x += U(280);
+            Button_(g, new Rectangle(x, U(54), U(270), U(40)), RefName[i], calRef == i, "", delegate { PickRef(n); }); x += U(280);
         }
         int top = U(116), bot = Height - U(84), r = CalX + (int)Math.Round(calPx);
         if (calRef == 0) bot = Math.Min(bot, top + (int)Math.Round(53.98 * calPx / 85.6));   // bank card is 85.60 x 53.98 mm
@@ -343,9 +402,9 @@ class Ruler : Form
         if (calRef == 0) { g.FillRectangle(b, CalX - 2, top - 2, r - CalX + 4, 2); g.FillRectangle(b, CalX - 2, bot, r - CalX + 4, 2); }
         g.DrawString("Drag the red line, or use Left / Right arrow keys (Shift = 10 px)", fMid, b, CalX - U(4), Height - U(60));
         int y = Height - U(64), bh = U(42);
-        Button_(g, new Rectangle(Width - CalX - U(130), y, U(130), bh), "Save", true, delegate { EndCal(1); });
-        Button_(g, new Rectangle(Width - CalX - U(270), y, U(130), bh), "Cancel", false, delegate { EndCal(0); });
-        Button_(g, new Rectangle(Width - CalX - U(490), y, U(210), bh), "Use automatic", false, delegate { EndCal(2); });
+        Button_(g, new Rectangle(Width - CalX - U(130), y, U(130), bh), "Save", true, "Use this scale (Enter)", delegate { EndCal(1); });
+        Button_(g, new Rectangle(Width - CalX - U(270), y, U(130), bh), "Cancel", false, "Back to the ruler without changes (Esc)", delegate { EndCal(0); });
+        Button_(g, new Rectangle(Width - CalX - U(490), y, U(210), bh), "Use automatic", false, "Go back to the size your monitor reports", delegate { EndCal(2); });
     }
 
     [STAThread]

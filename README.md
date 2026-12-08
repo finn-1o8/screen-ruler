@@ -40,10 +40,11 @@ Windows may say it "protected your PC", because the app isn't code-signed. Click
 | Measure | Put the 0 end on one edge and point the mouse at the other |
 | Move | Drag, or use the arrow keys (hold Shift for 10 pixels) |
 | Change length | Drag the far end, or press `F` for full screen / 30 cm |
-| Rotate | `R` |
-| Calibrate | `C` |
-| Make see-through | Right-click |
-| Close | `Esc` |
+| Rotate | The **Rotate** button, or `R` |
+| Calibrate | The **Calibrate** button, or `C` |
+| Minimise | The **–** button, or `M` |
+| Close | The **×** button, or `Esc` |
+| Make see-through, and more | The **☰** button, or right-click |
 
 ## Accuracy
 
